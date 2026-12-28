@@ -1,0 +1,39 @@
+name: PGP README
+author: ALifeLivedFully
+description: Automatically publish PGP public keys from any URL into designated README sections.
+
+branding:
+  icon: shield
+  color: blue
+
+inputs:
+  key_url:
+    description: URL of an ASCII-armored PGP public key.
+    required: true
+
+  readme:
+    description: Path to the README file.
+    required: false
+    default: README.md
+
+  start_marker:
+    description: Beginning marker for the key section.
+    required: false
+    default: '<!-- PGP-KEY:START -->'
+
+  end_marker:
+    description: Ending marker for the key section.
+    required: false
+    default: '<!-- PGP-KEY:END -->'
+
+runs:
+  using: composite
+  steps:
+    - name: Update README
+      shell: bash
+      env:
+        KEY_URL: ${{ inputs.key_url }}
+        README: ${{ inputs.readme }}
+        START_MARKER: ${{ inputs.start_marker }}
+        END_MARKER: ${{ inputs.end_marker }}
+      run: python3 "$GITHUB_ACTION_PATH/src/update.py"
