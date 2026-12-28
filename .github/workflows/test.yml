@@ -1,0 +1,127 @@
+name: Test action
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Prepare isolated test files
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p "$RUNNER_TEMP/pgp-readme-test/ssh"
+          cat > "$RUNNER_TEMP/pgp-readme-test/README.md" <<'EOF'
+          # Action integration test
+
+          ## PGP
+
+          <!-- TEST-PGP:START -->
+          <!-- TEST-PGP:END -->
+
+          ## SSH
+
+          <!-- TEST-SSH:START -->
+          <!-- TEST-SSH:END -->
+          EOF
+
+          ssh-keygen -q -t ed25519 -N '' -C 'public-key-readme-test' \
+            -f "$RUNNER_TEMP/pgp-readme-test/ssh/id_ed25519"
+
+          cp "$RUNNER_TEMP/pgp-readme-test/ssh/id_ed25519.pub" \
+            "$RUNNER_TEMP/pgp-readme-test/ssh/authorized_keys"
+
+      - name: Serve temporary SSH public key
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/pgp-readme-test/ssh"
+          python3 -m http.server 8765 --bind 127.0.0.1 \
+            > "$RUNNER_TEMP/pgp-readme-test/http.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/pgp-readme-test/http.pid"
+
+          for attempt in {1..20}; do
+            if curl --silent --fail http://127.0.0.1:8765/authorized_keys >/dev/null; then
+              exit 0
+            fi
+            sleep 0.5
+          done
+
+          echo "::error::Could not start the local SSH-key test server."
+          exit 1
+
+      - name: Test real Keybase PGP key
+        uses: ./
+        with:
+          key_url: https://keybase.io/alifelivedfully/pgp_keys.asc
+          key_type: pgp
+          readme: ${{ runner.temp }}/pgp-readme-test/README.md
+          start_marker: '<!-- TEST-PGP:START -->'
+          end_marker: '<!-- TEST-PGP:END -->'
+
+      - name: Test generated SSH public key
+        uses: ./
+        with:
+          key_url: http://127.0.0.1:8765/authorized_keys
+          key_type: ssh
+          readme: ${{ runner.temp }}/pgp-readme-test/README.md
+          start_marker: '<!-- TEST-SSH:START -->'
+          end_marker: '<!-- TEST-SSH:END -->'
+
+      - name: Verify output and idempotence
+        shell: bash
+        env:
+          TEST_README: ${{ runner.temp }}/pgp-readme-test/README.md
+        run: |
+          set -euo pipefail
+
+          grep -q 'BEGIN PGP PUBLIC KEY BLOCK' "$TEST_README"
+          grep -q 'ssh-ed25519 ' "$TEST_README"
+          grep -q '9C55 B3EA 1507 0485 EDF5  C88E 13B1 AFED 874A 9CB1' "$TEST_README"
+
+          before=$(sha256sum "$TEST_README" | cut -d ' ' -f1)
+          echo "$before" > "$RUNNER_TEMP/pgp-readme-test/before.sha256"
+
+      - name: Re-run PGP update (should be unchanged)
+        uses: ./
+        with:
+          key_url: https://keybase.io/alifelivedfully/pgp_keys.asc
+          key_type: pgp
+          readme: ${{ runner.temp }}/pgp-readme-test/README.md
+          start_marker: '<!-- TEST-PGP:START -->'
+          end_marker: '<!-- TEST-PGP:END -->'
+
+      - name: Re-run SSH update (should be unchanged)
+        uses: ./
+        with:
+          key_url: http://127.0.0.1:8765/authorized_keys
+          key_type: ssh
+          readme: ${{ runner.temp }}/pgp-readme-test/README.md
+          start_marker: '<!-- TEST-SSH:START -->'
+          end_marker: '<!-- TEST-SSH:END -->'
+
+      - name: Confirm idempotence
+        shell: bash
+        env:
+          TEST_README: ${{ runner.temp }}/pgp-readme-test/README.md
+        run: |
+          set -euo pipefail
+          before=$(cat "$RUNNER_TEMP/pgp-readme-test/before.sha256")
+          after=$(sha256sum "$TEST_README" | cut -d ' ' -f1)
+          test "$before" = "$after"
+          echo "PASS: both formats inserted; repeated runs made no changes."
+
+      - name: Stop temporary SSH-key server
+        if: always()
+        shell: bash
+        run: |
+          if [[ -f "$RUNNER_TEMP/pgp-readme-test/http.pid" ]]; then
+            kill "$(cat "$RUNNER_TEMP/pgp-readme-test/http.pid")" 2>/dev/null || true
+          fi
