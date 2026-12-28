@@ -3,7 +3,7 @@ author: ALifeLivedFully
 description: Publish PGP or SSH public keys from a URL into designated README sections.
 
 branding:
-  icon: key
+  icon: lock
   color: blue
 
 inputs:
@@ -31,6 +31,11 @@ inputs:
     required: false
     default: '<!-- PUBLIC-KEY:END -->'
 
+  commit:
+    description: Commit and push the README if it changed (true or false).
+    required: false
+    default: 'true'
+
 runs:
   using: composite
   steps:
@@ -43,3 +48,18 @@ runs:
         START_MARKER: ${{ inputs.start_marker }}
         END_MARKER: ${{ inputs.end_marker }}
       run: python3 "$GITHUB_ACTION_PATH/src/update.py"
+
+    - name: Commit and push README
+      if: inputs.commit == 'true'
+      shell: bash
+      env:
+        README: ${{ inputs.readme }}
+      run: |
+        cd "$(dirname -- "$README")"
+        file=$(basename -- "$README")
+        git add -- "$file"
+        git diff --cached --quiet -- "$file" && exit 0
+        git -c user.name='github-actions[bot]' \
+          -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+          commit -m 'Update public keys' -- "$file"
+        git push
