@@ -35,36 +35,26 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Update personal PGP key
-        uses: OWNER/REPOSITORY@v1
+        uses: ALifeLivedFully/public-key-readme@v1
         with:
           key_url: https://keybase.io/alifelivedfully/pgp_keys.asc
           key_type: pgp
           start_marker: '<!-- PERSONAL-PGP:START -->'
           end_marker: '<!-- PERSONAL-PGP:END -->'
 
-      - name: Update work SSH keys
-        uses: OWNER/REPOSITORY@v1
+      - name: Update SSH keys
+        uses: ALifeLivedFully/public-key-readme@v1
         with:
-          key_url: https://example.com/authorized_keys
+          key_url: https://github.com/ALifeLivedFully.keys
           key_type: ssh
-          start_marker: '<!-- WORK-SSH:START -->'
-          end_marker: '<!-- WORK-SSH:END -->'
-
-      - name: Commit changes
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add README.md
-          git diff --cached --quiet || (
-            git commit -m "Update public keys" &&
-            git push
-          )
+          start_marker: '<!-- SSH:START -->'
+          end_marker: '<!-- SSH:END -->'
 ```
 
-Replace `OWNER/REPOSITORY` with the action's actual GitHub repository. The example URLs and markers are placeholders.
+The URLs above publish [@ALifeLivedFully](https://github.com/ALifeLivedFully)’s keys. Replace them with your own.
 
 Each invocation updates one section. You can invoke the action as many times as needed to maintain different keys in the same README.
 
@@ -78,10 +68,10 @@ Add a unique pair of markers around each section you want the action to manage:
 <!-- PERSONAL-PGP:START -->
 <!-- PERSONAL-PGP:END -->
 
-## Work SSH Keys
+## SSH Keys
 
-<!-- WORK-SSH:START -->
-<!-- WORK-SSH:END -->
+<!-- SSH:START -->
+<!-- SSH:END -->
 ```
 
 The action replaces only the content between the selected markers. Everything outside that section remains untouched. The downloaded key is placed inside a fenced `text` code block.
@@ -97,6 +87,7 @@ Markers must each appear exactly once in the README, and the start marker must p
 | `readme` | No | `README.md` | Path to the README file |
 | `start_marker` | No | `<!-- PUBLIC-KEY:START -->` | Beginning marker |
 | `end_marker` | No | `<!-- PUBLIC-KEY:END -->` | Ending marker |
+| `commit` | No | `true` | Commit and push the README if it changed |
 
 ### Supported formats
 
@@ -139,9 +130,9 @@ The action uses Python's standard library for downloading and file updates. The 
 
 ## Permissions
 
-The action only modifies the checked-out README. It does not commit or push changes itself.
+By default, the action commits and pushes the README when it changes, so check out a branch and grant the workflow `contents: write`. Each section that changes gets its own commit.
 
-If your workflow commits the update, grant the workflow `contents: write` permission and add your own commit step.
+Set `commit: 'false'` to only update the file.
 
 ## Security
 
