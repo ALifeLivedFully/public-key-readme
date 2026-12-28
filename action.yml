@@ -1,38 +1,44 @@
-name: PGP README
+name: Public Key README
 author: ALifeLivedFully
-description: Automatically publish PGP public keys from any URL into designated README sections.
+description: Publish PGP or SSH public keys from a URL into designated README sections.
 
 branding:
-  icon: shield
+  icon: key
   color: blue
 
 inputs:
   key_url:
-    description: URL of an ASCII-armored PGP public key.
+    description: Public HTTP or HTTPS URL of the key file.
     required: true
 
+  key_type:
+    description: Key format to validate (pgp or ssh).
+    required: false
+    default: pgp
+
   readme:
-    description: Path to the README file.
+    description: Path to the README file to update.
     required: false
     default: README.md
 
   start_marker:
     description: Beginning marker for the key section.
     required: false
-    default: '<!-- PGP-KEY:START -->'
+    default: '<!-- PUBLIC-KEY:START -->'
 
   end_marker:
     description: Ending marker for the key section.
     required: false
-    default: '<!-- PGP-KEY:END -->'
+    default: '<!-- PUBLIC-KEY:END -->'
 
 runs:
   using: composite
   steps:
-    - name: Update README
+    - name: Update README with public key
       shell: bash
       env:
         KEY_URL: ${{ inputs.key_url }}
+        KEY_TYPE: ${{ inputs.key_type }}
         README: ${{ inputs.readme }}
         START_MARKER: ${{ inputs.start_marker }}
         END_MARKER: ${{ inputs.end_marker }}
