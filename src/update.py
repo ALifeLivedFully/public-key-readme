@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch and validate public OpenPGP keys, then replace one README section."""
+"""Fetch and validate public PGP or SSH keys, then update one README section."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ PUBLIC_KEY_RE = re.compile(
 
 
 class ActionError(Exception):
-    pass
+    """An expected, user-correctable action failure."""
 
 
 def required_env(name: str) -> str:
@@ -38,7 +38,7 @@ def download_key(url: str) -> str:
         raise ActionError("key_url must be an absolute HTTP or HTTPS URL.")
 
     request = urllib.request.Request(
-        url, headers={"User-Agent": "pgp-readme-github-action/1.0"}
+        url, headers={"User-Agent": "public-key-readme-github-action/1.0"}
     )
     try:
         with urllib.request.urlopen(request, timeout=DOWNLOAD_TIMEOUT_SECONDS) as response:
@@ -50,49 +50,60 @@ def download_key(url: str) -> str:
     except urllib.error.URLError as exc:
         raise ActionError(f"Could not download key: {exc.reason}.") from exc
     except TimeoutError as exc:
-        raise ActionError(f"Key download timed out after {DOWNLOAD_TIMEOUT_SECONDS} seconds.") from exc
+        raise ActionError(
+            f"Key download timed out after {DOWNLOAD_TIMEOUT_SECONDS} seconds."
+        ) from exc
 
     if len(data) > MAX_DOWNLOAD_BYTES:
         raise ActionError("Downloaded key exceeds the 5 MiB limit.")
     try:
         return data.decode("ascii")
     except UnicodeDecodeError as exc:
-        raise ActionError("The URL did not return ASCII-armored key content.") from exc
+        raise ActionError("The URL did not return ASCII content.") from exc
 
 
-def validate_public_keys(content: str) -> str:
+def run_validator(command: list[str], missing_tool_message: str, timeout_message: str) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(
+            command, capture_output=True, text=True, check=False, timeout=20
+        )
+    except FileNotFoundError as exc:
+        raise ActionError(missing_tool_message) from exc
+    except subprocess.TimeoutExpired as exc:
+        raise ActionError(timeout_message) from exc
+
+
+def validate_pgp(content: str) -> str:
     blocks = PUBLIC_KEY_RE.findall(content)
     if not blocks:
-        raise ActionError("The download contains no ASCII-armored PGP public-key block.")
+        raise ActionError(
+            "The download contains no ASCII-armored PGP public-key block."
+        )
     if "-----BEGIN PGP PRIVATE KEY BLOCK-----" in content:
         raise ActionError("Private-key armor was found; only public keys are accepted.")
 
     remainder = PUBLIC_KEY_RE.sub("", content)
     if remainder.strip():
         raise ActionError(
-            "The download contains content outside the public-key block(s). "
+            "The download contains content outside the PGP public-key block(s). "
             "Provide a URL that returns only ASCII-armored public keys."
         )
 
     normalized = "\n\n".join(block.strip() for block in blocks) + "\n"
-
-    # GnuPG parses the OpenPGP data without importing it into the runner's keyring.
-    with tempfile.NamedTemporaryFile(mode="w", encoding="ascii", suffix=".asc") as key_file:
+    with tempfile.NamedTemporaryFile(
+        mode="w", encoding="ascii", suffix=".asc"
+    ) as key_file:
         key_file.write(normalized)
         key_file.flush()
-        try:
-            result = subprocess.run(
-                [
-                    "gpg", "--batch", "--no-options", "--with-colons",
-                    "--import-options", "show-only", "--dry-run",
-                    "--import", key_file.name,
-                ],
-                capture_output=True, text=True, check=False, timeout=20,
-            )
-        except FileNotFoundError as exc:
-            raise ActionError("GnuPG (gpg) is required but was not found on the runner.") from exc
-        except subprocess.TimeoutExpired as exc:
-            raise ActionError("GnuPG timed out while validating the key.") from exc
+        result = run_validator(
+            [
+                "gpg", "--batch", "--no-options", "--with-colons",
+                "--import-options", "show-only", "--dry-run",
+                "--import", key_file.name,
+            ],
+            "GnuPG (gpg) is required to validate PGP keys but was not found.",
+            "GnuPG timed out while validating the PGP key.",
+        )
 
     if result.returncode != 0:
         lines = (result.stderr or result.stdout).strip().splitlines()
@@ -100,8 +111,41 @@ def validate_public_keys(content: str) -> str:
         raise ActionError(f"The downloaded PGP key is invalid: {detail}")
     if not any(line.startswith("pub:") for line in result.stdout.splitlines()):
         raise ActionError("GnuPG did not identify any public keys in the download.")
-
     return normalized
+
+
+def validate_ssh(content: str) -> str:
+    """Validate each non-comment authorized-key line with OpenSSH ssh-keygen."""
+    lines = [line.strip() for line in content.splitlines() if line.strip()]
+    key_lines = [line for line in lines if not line.startswith("#")]
+    if not key_lines:
+        raise ActionError("The download contains no SSH public keys.")
+
+    normalized_lines: list[str] = []
+    for number, line in enumerate(key_lines, start=1):
+        # Reject private-key containers and obvious non-public-key material.
+        if "PRIVATE KEY" in line.upper():
+            raise ActionError("Private-key material was found; only SSH public keys are accepted.")
+
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="ascii", suffix=".pub"
+        ) as key_file:
+            key_file.write(line + "\n")
+            key_file.flush()
+            result = run_validator(
+                ["ssh-keygen", "-lf", key_file.name],
+                "OpenSSH ssh-keygen is required to validate SSH keys but was not found.",
+                "ssh-keygen timed out while validating an SSH key.",
+            )
+
+        if result.returncode != 0:
+            detail_lines = (result.stderr or result.stdout).strip().splitlines()
+            detail = detail_lines[-1] if detail_lines else "unrecognized SSH public-key format"
+            raise ActionError(f"Invalid SSH public key on entry {number}: {detail}")
+        normalized_lines.append(line)
+
+    # Retain key lines, comments, and their order while normalizing line endings.
+    return "\n".join(lines) + "\n"
 
 
 def replace_section(
@@ -131,7 +175,9 @@ def replace_section(
     start = original.index(start_marker)
     end = original.index(end_marker)
     if start >= end:
-        raise ActionError("Markers are out of order: start_marker must precede end_marker.")
+        raise ActionError(
+            "Markers are out of order: start_marker must precede end_marker."
+        )
 
     replacement = (
         f"{start_marker}\n\n```text\n{key_content.rstrip()}\n```\n{end_marker}"
@@ -142,18 +188,29 @@ def replace_section(
         return False
 
     readme_path.write_text(updated, encoding="utf-8")
-    print(f"Updated PGP key section in {readme_path}")
+    print(f"Updated public-key section in {readme_path}")
     return True
 
 
 def main() -> int:
     try:
         key_url = required_env("KEY_URL")
+        key_type = os.environ.get("KEY_TYPE", "pgp").strip().lower()
         readme = Path(os.environ.get("README", "README.md").strip() or "README.md")
-        start_marker = os.environ.get("START_MARKER", "<!-- PGP-KEY:START -->")
-        end_marker = os.environ.get("END_MARKER", "<!-- PGP-KEY:END -->")
-        key = validate_public_keys(download_key(key_url))
-        replace_section(readme, start_marker, end_marker, key)
+        start_marker = os.environ.get("START_MARKER", "<!-- PUBLIC-KEY:START -->")
+        end_marker = os.environ.get("END_MARKER", "<!-- PUBLIC-KEY:END -->")
+
+        downloaded = download_key(key_url)
+        if key_type == "pgp":
+            key_content = validate_pgp(downloaded)
+        elif key_type == "ssh":
+            key_content = validate_ssh(downloaded)
+        else:
+            raise ActionError(
+                f"Unsupported key_type '{key_type}'. Supported values are 'pgp' and 'ssh'."
+            )
+
+        replace_section(readme, start_marker, end_marker, key_content)
         return 0
     except ActionError as exc:
         print(f"::error::{exc}", file=sys.stderr)
