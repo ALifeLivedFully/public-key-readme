@@ -65,6 +65,7 @@ jobs:
           readme: ${{ runner.temp }}/pgp-readme-test/README.md
           start_marker: '<!-- TEST-PGP:START -->'
           end_marker: '<!-- TEST-PGP:END -->'
+          commit: 'false'
 
       - name: Test generated SSH public key
         uses: ./
@@ -74,6 +75,7 @@ jobs:
           readme: ${{ runner.temp }}/pgp-readme-test/README.md
           start_marker: '<!-- TEST-SSH:START -->'
           end_marker: '<!-- TEST-SSH:END -->'
+          commit: 'false'
 
       - name: Verify output and idempotence
         shell: bash
@@ -97,6 +99,7 @@ jobs:
           readme: ${{ runner.temp }}/pgp-readme-test/README.md
           start_marker: '<!-- TEST-PGP:START -->'
           end_marker: '<!-- TEST-PGP:END -->'
+          commit: 'false'
 
       - name: Re-run SSH update (should be unchanged)
         uses: ./
@@ -106,6 +109,7 @@ jobs:
           readme: ${{ runner.temp }}/pgp-readme-test/README.md
           start_marker: '<!-- TEST-SSH:START -->'
           end_marker: '<!-- TEST-SSH:END -->'
+          commit: 'false'
 
       - name: Confirm idempotence
         shell: bash
