@@ -90,14 +90,14 @@ def validate_pgp(content: str) -> str:
         )
 
     normalized = "\n\n".join(block.strip() for block in blocks) + "\n"
-    with tempfile.NamedTemporaryFile(
+    with tempfile.TemporaryDirectory() as gnupg_home, tempfile.NamedTemporaryFile(
         mode="w", encoding="ascii", suffix=".asc"
     ) as key_file:
         key_file.write(normalized)
         key_file.flush()
         result = run_validator(
             [
-                "gpg", "--batch", "--no-options", "--with-colons",
+                "gpg", "--homedir", gnupg_home, "--batch", "--no-options", "--with-colons",
                 "--import-options", "show-only", "--dry-run",
                 "--import", key_file.name,
             ],
